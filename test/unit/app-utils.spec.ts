@@ -5,7 +5,7 @@ import {describe, it} from 'node:test';
 import {fs, tempDir, zip} from 'appium/support.js';
 import sinon from 'sinon';
 
-import {onDownloadApp, unzipStream, unzipFile} from '../../lib/commands/helpers/app.js';
+import {onDownloadApp, onPostConfigureApp, unzipStream, unzipFile} from '../../lib/commands/helpers/app.js';
 import {XCUITestDriver} from '../../lib/driver.js';
 import {FIXTURE_APP_PATH} from '../setup.js';
 
@@ -139,5 +139,39 @@ describe('app-utils', function () {
         }
       });
     }
+  });
+
+  describe('onPostConfigureApp with a cached .ipa', function () {
+    async function configure(newContent: string): Promise<{result: any; cached: string; source: string}> {
+      const tmpDir = await tempDir.openDir();
+      const cached = path.join(tmpDir, 'cached.ipa');
+      const source = path.join(tmpDir, 'source.ipa');
+      await fs.writeFile(cached, 'build 1');
+      await fs.writeFile(source, newContent);
+      const driver = new XCUITestDriver({} as any);
+      sinon.stub(driver, 'isRealDevice').returns(true);
+      sinon.stub(driver.appInfosCache, 'put').resolves();
+      const hash = await fs.hash(cached);
+      try {
+        const result = await onPostConfigureApp.call(driver, {
+          cachedAppInfo: {fullPath: cached, packageHash: hash, integrity: {file: hash}},
+          isUrl: true,
+          appPath: source,
+        } as any);
+        return {result, cached, source};
+      } finally {
+        await fs.rimraf(tmpDir);
+      }
+    }
+
+    it('should reuse the cached package while the source is unchanged', async function () {
+      const {result, cached} = await configure('build 1');
+      assert.strictEqual(result.appPath, cached);
+    });
+
+    it('should use the new package after the source has changed', async function () {
+      const {result, source} = await configure('build 2');
+      assert.strictEqual(result.appPath, source);
+    });
   });
 });

@@ -254,20 +254,23 @@ export async function onPostConfigureApp(
       return false;
     }
 
-    const isCachedPathAFile = (await fs.stat(cachedPath)).isFile();
-    if (isCachedPathAFile) {
-      return (await fs.hash(cachedPath)) === (appInfo.integrity as any)?.file;
+    // The cache entry is only valid while the source package still has the hash
+    // it had when the entry was stored (`cachedAppInfo.packageHash`)
+    const isSourceUnchanged = async () =>
+      Boolean(
+        opts.cachedAppInfo?.packageHash &&
+        opts.appPath &&
+        (await fs.exists(opts.appPath)) &&
+        (await fs.stat(opts.appPath)).isFile() &&
+        opts.cachedAppInfo.packageHash === (await fs.hash(opts.appPath)),
+      );
+
+    if ((await fs.stat(cachedPath)).isFile()) {
+      return (await fs.hash(cachedPath)) === (appInfo.integrity as any)?.file && (await isSourceUnchanged());
     }
     // If the cached path is a folder then it is expected to be previously extracted from
-    // an archive located under appPath whose hash is stored as `cachedAppInfo.packageHash`
-    if (
-      !isCachedPathAFile &&
-      opts.cachedAppInfo?.packageHash &&
-      opts.appPath &&
-      (await fs.exists(opts.appPath)) &&
-      (await fs.stat(opts.appPath)).isFile() &&
-      opts.cachedAppInfo.packageHash === (await fs.hash(opts.appPath))
-    ) {
+    // an archive located under appPath
+    if (await isSourceUnchanged()) {
       const nestedItemsCountInCache = (appInfo.integrity as any)?.folder;
       if (nestedItemsCountInCache !== undefined) {
         return (await fs.glob('**/*', {cwd: cachedPath})).length >= nestedItemsCountInCache;
